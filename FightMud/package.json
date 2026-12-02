@@ -1,0 +1,34 @@
+{
+  "name": "FightMud",
+  "version": "1.0.0",
+  "description": "",
+  "main": "src/index.ts",
+  "scripts": {
+    "start": "node src/index.ts",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "tsc -p tsconfig.json && node --test src/test/*.test.ts"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "devEngines": {
+    "packageManager": {
+      "name": "pnpm",
+      "version": "12.25.1",
+      "onFail": "download"
+    }
+  },
+  "packageManager": "pnpm@12.25.1",
+  "type": "module",
+  "dependencies": {
+    "@mosnpm/litesocket": "^0.2.3",
+    "@mosnpm/tb": "file:vendor/mosnpm-tb-0.2.8.tgz"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.5",
+    "typescript": "~7.0.2"
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  }
+}

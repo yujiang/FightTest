@@ -1,0 +1,6 @@
+{
+  "name": "fight-shared",
+  "private": true,
+  "type": "module",
+  "main": "src/protocol.ts"
+}
