@@ -1,8 +1,9 @@
 import { fileURLToPath } from 'node:url';
+import { resolve } from 'node:path';
 import {
   initAllDatas, setFightGlobalData, CreateFight, removeFight, initFightXls,
   createSideByXls, createMonsterByGrade, createFightLoop, FightLoopPC, FightLoopWest,
-  FightLoopYanYu, FightCmdEnum, FightUnitUser,
+  FightLoopYanYu, FightCmdEnum, FightUnitUser, FightResultEnum,
 } from '@mosnpm/tb';
 import type { AllDatas, Fight, FightUnit, FightSide, FightInput, fightMsg } from '@mosnpm/tb';
 import { OK, FAILED, integer, errorText, isRecord } from '../../FightShared/src/protocol.ts';
@@ -11,9 +12,10 @@ import type { BattleCatalog, BattleStarted, CatalogRow, InputWindow, LoopMode, R
 
 export interface ServerOptions {
   dataDir?: string;
+  recordDir?: string;
   globalId?: number | string;
   actionMs?: number | string;
-  logger?: Pick<Console, 'error'>;
+  logger?: Pick<Console, 'error'> & Partial<Pick<Console, 'log'>>;
 }
 export interface BattleSession {
   peer: BattlePeer;
@@ -36,17 +38,19 @@ const defaultData = fileURLToPath(new URL('../resource/assets/json', import.meta
 /** 每个来源独占一场战斗；宿主通过BattlePeer接收事件，网络接入另行绑定。 */
 export class FightServer {
   readonly tables: AllDatas;
+  readonly recordDir: string;
   readonly globalId: number;
   readonly mode: LoopMode;
   actionMs: number;
   readonly sessions = new Map<BattleOwnerId, BattleSession>();
   private nextRequest = 0;
   private nextRender = 0;
-  private readonly logger: Pick<Console, 'error'>;
+  private readonly logger: Pick<Console, 'error'> & Partial<Pick<Console, 'log'>>;
 
   // 加载共享表和全局规则，战斗管理器不创建连接或注册网络消息。
-  constructor({ dataDir = defaultData, globalId = 371, actionMs = 150, logger = console }: ServerOptions = {}) {
+  constructor({ dataDir = defaultData, globalId = 371, actionMs = 150, logger = console, recordDir = './record' }: ServerOptions = {}) {
     this.logger = logger;
+    this.recordDir = resolve(recordDir);
     this.tables = initAllDatas(dataDir);
     this.globalId = integer(globalId, 'globalId');
     this.actionMs = integer(actionMs, 'actionMs');
@@ -77,6 +81,7 @@ export class FightServer {
       this.bindInputWindows(session);
       session.loop.waitDrawOver = () => this.waitForDraw(activeSession);
       this.scheduleBattle(session);
+      this.log(`战斗启动 fid=${fight.fid} fight=${data.id} aside=${ids[0]} dside=${ids[1]} seed=${seed} global=${this.globalId} mode=${this.mode} owner=${peer.id}`);
       return [OK, { fid: fight.fid, fightId: data.id, aside: ids[0], dside: ids[1], seed, mode: this.mode, map: fight.map ? [fight.map.nx, fight.map.ny] : [3, 3] }];
     } catch (error) {
       if (session) this.release(session);
@@ -235,10 +240,43 @@ export class FightServer {
   // 先回收会话和等待计时器，再通知客户端本场结果或取消原因。
   private finishBattle(session: BattleSession): void {
     this.release(session);
+    const record = session.loop.record;
+    if (record && !session.stopped && !session.error && record.isWin()) {
+      if (session.fight.xls.autoRecord) {
+        try { this.log('录像已保存 ' + record.save(this.recordDir)); }
+        catch (error) { this.logger.error('录像保存失败', session.fight.fid, error); }
+      }
+      try {
+        const name = record.saveTop(session.fight.xls.Top ?? 0, this.recordDir);
+        if (name) this.log('首通录像已保存 top/' + name);
+      } catch (error) { this.logger.error('首通录像保存失败', session.fight.fid, error); }
+    }
+    this.logBattleFinished(session);
     session.peer.notify({ type: 'finished', result: {
       fid: session.fight.fid, result: session.fight.result, turn: session.fight.turn,
       cancelled: session.stopped, error: session.error, reason: session.reason,
     } });
+  }
+
+  // 结果类型与胜方分别记录，平局、超时、取消和异常不会被误记为普通胜负。
+  private logBattleFinished(session: BattleSession): void {
+    const { fight, peer } = session;
+    const results: Record<number, string> = {
+      [FightResultEnum.attack]: '攻击方胜',
+      [FightResultEnum.defend]: '防守方胜',
+      [FightResultEnum.draw]: '平局',
+      [FightResultEnum.outoftime]: '超时',
+    };
+    const result = session.error ? '异常' : session.stopped ? '取消' : results[fight.result] ?? '未决';
+    const winner = session.error || session.stopped ? '无' : ['攻击方', '防守方'][fight.getWinSide()] ?? '无';
+    const reason = session.error ?? session.reason;
+    this.log(`战斗结束 fid=${fight.fid} fight=${fight.xls.id} result=${result} winner=${winner} turn=${fight.turn} owner=${peer.id}${reason ? ` reason=${reason}` : ''}`);
+  }
+
+  // 开战和结束日志统一使用服务端本地时间，精确到秒。
+  private log(message: string): void {
+    const timestamp = new Date().toLocaleString('sv-SE', { hour12: false });
+    this.logger.log?.(`[${timestamp}] ${message}`);
   }
 
   // 整理可控单位的技能费用、冷却和备用宠物，供客户端输入时展示。
@@ -313,7 +351,10 @@ export class FightServer {
     session.reason = reason;
     // 尚未 run() 时不要调用 end()；直接清理登记即可。
     if (session.task) session.loop.end();
-    else removeFight(session.fight.fid, session.fight);
+    else {
+      removeFight(session.fight.fid, session.fight);
+      this.logBattleFinished(session);
+    }
     this.release(session);
   }
 

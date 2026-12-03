@@ -1,8 +1,15 @@
 // FightServer / FightMud 共用的宿主协议，战斗增量消息原样使用 tb 协议。
-export const Message = Object.freeze({
-  Catalog: 970001, Start: 970002, Input: 970003, Stop: 970004, Rendered: 970005,
-  Battle: 970101, Waiting: 970102, Hint: 970103, Finished: 970104, Draw: 970105,
-});
+export enum FightMsgEnum {
+  Begin = 9000,
+  //msg server handle
+  Catalog, Start, Input, Stop, Rendered,
+  RecordList, Record,
+  TopList, TopRecord,
+  
+  //msg client handle
+  Battle, Waiting, Hint, Finished, Draw,
+};
+
 export const OK = 0;
 export const FAILED = 1;
 export function integer(value: unknown, label: string, signed = false): number {
@@ -85,16 +92,24 @@ export interface BattleFinished {
 export interface BattleHint { fid: number; uid: number; message: string }
 export type RpcResult<T = undefined> = [typeof OK, T] | [typeof FAILED, string];
 export interface RpcArguments {
-  [Message.Catalog]: [];
-  [Message.Start]: [StartOptions];
-  [Message.Input]: [InputRequest];
-  [Message.Stop]: [];
+  [FightMsgEnum.TopList]: [number];
+  [FightMsgEnum.TopRecord]: [number, number];
+  [FightMsgEnum.RecordList]: [number];
+  [FightMsgEnum.Record]: [number, number];
+  [FightMsgEnum.Catalog]: [];
+  [FightMsgEnum.Start]: [StartOptions];
+  [FightMsgEnum.Input]: [InputRequest];
+  [FightMsgEnum.Stop]: [];
 }
 export interface RpcResponses {
-  [Message.Catalog]: BattleCatalog;
-  [Message.Start]: BattleStarted;
-  [Message.Input]: undefined;
-  [Message.Stop]: undefined;
+  [FightMsgEnum.TopList]: string[];
+  [FightMsgEnum.TopRecord]: unknown;
+  [FightMsgEnum.RecordList]: string[];
+  [FightMsgEnum.Record]: unknown;
+  [FightMsgEnum.Catalog]: BattleCatalog;
+  [FightMsgEnum.Start]: BattleStarted;
+  [FightMsgEnum.Input]: undefined;
+  [FightMsgEnum.Stop]: undefined;
 }
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);

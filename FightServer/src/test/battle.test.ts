@@ -7,7 +7,7 @@ import { FightClient, getFight, FightCmdEnum } from '@mosnpm/tb';
 import { FightServer } from '../server.ts';
 import { bindFightServer } from '../network.ts';
 import { runMud } from '../../../FightMud/src/client.ts';
-import { Message, OK, FAILED } from '../../../FightShared/src/protocol.ts';
+import { FightMsgEnum, OK, FAILED } from '../../../FightShared/src/protocol.ts';
 import type { TestContext } from 'node:test';
 import type { fightMsg } from '@mosnpm/tb';
 import type { BattleFinished, InputWindow } from '../../../FightShared/src/protocol.ts';
@@ -51,7 +51,7 @@ test('真实网络运行三个驱动，客户端增量状态与服务端一致',
       const failures: unknown[] = [];
       let finished!: BattleFinished;
       const tasks: { key: string; promise?: Promise<void> }[] = [];
-      client.onMessage(Message.Battle, (fid: number, msgs: fightMsg[]) => {
+      client.onMessage(FightMsgEnum.Battle, (fid: number, msgs: fightMsg[]) => {
         try {
           view.onMsg(msgs);
           if (msgs.some(msg => msg[0] === 'end')) {
@@ -60,7 +60,7 @@ test('真实网络运行三个驱动，客户端增量状态与服务端一致',
           }
         } catch (error) { failures.push(error); }
       });
-      client.onMessage(Message.Waiting, (window: InputWindow) => {
+      client.onMessage(FightMsgEnum.Waiting, (window: InputWindow) => {
         if (window.mode === 'yanyu') return;
         for (const unit of window.units) {
           // West 会多次通知尚未输入单位，按窗口与单位去重。
@@ -68,14 +68,14 @@ test('真实网络运行三个驱动，客户端增量状态与服务端一致',
           if (tasks.some(task => task.key === key)) continue;
           const task: { key: string; promise?: Promise<void> } = { key };
           tasks.push(task);
-          task.promise = client.asendCallback(Message.Input, {
+          task.promise = client.asendCallback(FightMsgEnum.Input, {
             fid: window.fid, requestId: window.requestId, turn: window.turn, uid: unit.uid,
             input: { cmd: FightCmdEnum.attack },
           }).then(([code, reason]) => { if (code !== OK) failures.push(new Error(String(reason))); });
         }
       });
-      client.onMessage(Message.Finished, value => { finished = value; });
-      const [code, started] = await client.asendCallback(Message.Start, { fightId: 361, seed: 0 });
+      client.onMessage(FightMsgEnum.Finished, value => { finished = value; });
+      const [code, started] = await client.asendCallback(FightMsgEnum.Start, { fightId: 361, seed: 0 });
       assert.equal(code, OK);
       const expected = getFight(started.fid);
       assert.ok(expected);
@@ -98,24 +98,24 @@ test('拒绝越权、过期、内部字段和非法技能；断线回收战斗',
   const owner = await connect(t, url);
   const other = await connect(t, url);
   let window!: InputWindow;
-  owner.onMessage(Message.Waiting, (value: InputWindow) => { if (value.units.length) window = value; });
-  const [code, started] = await owner.asendCallback(Message.Start, { fightId: 361 });
+  owner.onMessage(FightMsgEnum.Waiting, (value: InputWindow) => { if (value.units.length) window = value; });
+  const [code, started] = await owner.asendCallback(FightMsgEnum.Start, { fightId: 361 });
   assert.equal(code, OK);
   await until(() => window);
   const request = { fid: started.fid, requestId: window.requestId, turn: window.turn, uid: window.units[0].uid, input: { cmd: FightCmdEnum.attack } };
-  assert.equal((await other.asendCallback(Message.Input, request))[0], FAILED);
-  assert.equal((await owner.asendCallback(Message.Input, { ...request, requestId: -1 }))[0], FAILED);
-  assert.equal((await owner.asendCallback(Message.Input, { ...request, uid: 999999 }))[0], FAILED);
-  assert.equal((await owner.asendCallback(Message.Input, { ...request, input: { cmd: FightCmdEnum.attack, ignoreCostCD: true } }))[0], FAILED);
-  assert.equal((await owner.asendCallback(Message.Input, { ...request, input: { cmd: FightCmdEnum.skill, skill: 999999 } }))[0], FAILED);
-  assert.equal((await owner.asendCallback(Message.Start, { fightId: 361 }))[0], FAILED);
+  assert.equal((await other.asendCallback(FightMsgEnum.Input, request))[0], FAILED);
+  assert.equal((await owner.asendCallback(FightMsgEnum.Input, { ...request, requestId: -1 }))[0], FAILED);
+  assert.equal((await owner.asendCallback(FightMsgEnum.Input, { ...request, uid: 999999 }))[0], FAILED);
+  assert.equal((await owner.asendCallback(FightMsgEnum.Input, { ...request, input: { cmd: FightCmdEnum.attack, ignoreCostCD: true } }))[0], FAILED);
+  assert.equal((await owner.asendCallback(FightMsgEnum.Input, { ...request, input: { cmd: FightCmdEnum.skill, skill: 999999 } }))[0], FAILED);
+  assert.equal((await owner.asendCallback(FightMsgEnum.Start, { fightId: 361 }))[0], FAILED);
   owner.destroy('模拟断线');
   await until(() => server.sessions.size === 0);
   assert.equal(getFight(started.fid), undefined);
-  assert.equal((await other.asendCallback(Message.Start, { fightId: 999999 }))[0], FAILED);
-  assert.equal((await other.asendCallback(Message.Start, { fightId: 361, aside: 351, dside: 353 }))[0], FAILED);
-  assert.equal((await other.asendCallback(Message.Start, { fightId: 361 }))[0], OK);
-  assert.equal((await other.asendCallback(Message.Stop))[0], OK);
+  assert.equal((await other.asendCallback(FightMsgEnum.Start, { fightId: 999999 }))[0], FAILED);
+  assert.equal((await other.asendCallback(FightMsgEnum.Start, { fightId: 361, aside: 351, dside: 353 }))[0], FAILED);
+  assert.equal((await other.asendCallback(FightMsgEnum.Start, { fightId: 361 }))[0], OK);
+  assert.equal((await other.asendCallback(FightMsgEnum.Stop))[0], OK);
   assert.equal(server.sessions.size, 0);
 });
 
@@ -190,25 +190,25 @@ test('两条连接的战斗隔离，停止其中一场不影响另一场', { tim
   const a = await connect(t, url);
   const b = await connect(t, url);
   let wa!: InputWindow, wb!: InputWindow;
-  a.onMessage(Message.Waiting, (value: InputWindow) => { if (value.units.length) wa = value; });
-  b.onMessage(Message.Waiting, (value: InputWindow) => { if (value.units.length) wb = value; });
+  a.onMessage(FightMsgEnum.Waiting, (value: InputWindow) => { if (value.units.length) wa = value; });
+  b.onMessage(FightMsgEnum.Waiting, (value: InputWindow) => { if (value.units.length) wb = value; });
   const [ra, rb] = await Promise.all([
-    a.asendCallback(Message.Start, { fightId: 361, seed: 1 }),
-    b.asendCallback(Message.Start, { fightId: 361, seed: 2 }),
+    a.asendCallback(FightMsgEnum.Start, { fightId: 361, seed: 1 }),
+    b.asendCallback(FightMsgEnum.Start, { fightId: 361, seed: 2 }),
   ]);
   assert.equal(ra[0], OK);
   assert.equal(rb[0], OK);
   assert.notEqual(ra[1].fid, rb[1].fid);
   await until(() => wa && wb);
   assert.equal(server.sessions.size, 2);
-  await a.asendCallback(Message.Stop);
+  await a.asendCallback(FightMsgEnum.Stop);
   assert.equal(server.sessions.size, 1);
   assert.ok(getFight(rb[1].fid));
-  assert.equal((await b.asendCallback(Message.Input, {
+  assert.equal((await b.asendCallback(FightMsgEnum.Input, {
     fid: wb.fid, requestId: wb.requestId, turn: wb.turn, uid: wb.units[0].uid,
     input: { cmd: FightCmdEnum.skill, skill: 101 },
   }))[0], OK);
-  await b.asendCallback(Message.Stop);
+  await b.asendCallback(FightMsgEnum.Stop);
 });
 
 test('烟雨通过网络释放即时技能并广播技能行动', { timeout: 10000 }, async t => {
@@ -217,21 +217,21 @@ test('烟雨通过网络释放即时技能并广播技能行动', { timeout: 100
   const client = await connect(t, url);
   let window!: InputWindow;
   let instantActor!: fightMsg;
-  client.onMessage(Message.Waiting, (value: InputWindow) => { if (value.units.length) window = value; });
-  client.onMessage(Message.Battle, (_fid: number, msgs: fightMsg[]) => {
+  client.onMessage(FightMsgEnum.Waiting, (value: InputWindow) => { if (value.units.length) window = value; });
+  client.onMessage(FightMsgEnum.Battle, (_fid: number, msgs: fightMsg[]) => {
     const actor = msgs.find(msg => msg[0] === 'actor' && msg[3] === 'skill');
     if (actor) instantActor ||= actor;
   });
-  assert.equal((await client.asendCallback(Message.Start, { fightId: 361 }))[0], OK);
+  assert.equal((await client.asendCallback(FightMsgEnum.Start, { fightId: 361 }))[0], OK);
   await until(() => window);
   const unit = window.units.find(unit => unit.skills.some(skill => skill.id === 101));
   assert.ok(unit);
-  const [code, reason] = await client.asendCallback(Message.Input, {
+  const [code, reason] = await client.asendCallback(FightMsgEnum.Input, {
     fid: window.fid, requestId: window.requestId, turn: window.turn, uid: unit.uid,
     input: { cmd: FightCmdEnum.skill, skill: 101 },
   });
   assert.equal(code, OK, reason);
   await until(() => instantActor);
   assert.equal(instantActor[1], unit.uid);
-  await client.asendCallback(Message.Stop);
+  await client.asendCallback(FightMsgEnum.Stop);
 });

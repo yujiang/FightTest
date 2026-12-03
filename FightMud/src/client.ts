@@ -3,11 +3,12 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { EventEmitter, once } from 'node:events';
 import type { Readable, Writable } from 'node:stream';
 import { IOClient, createSliceLogger } from '@mosnpm/litesocket';
-import { initAllDatas, setFightGlobalData, FightClient, FightCmdEnum } from '@mosnpm/tb';
+import { initAllDatas, setFightGlobalData, FightClient, FightCmdEnum, FightRecord } from '@mosnpm/tb';
 import type { AllDatas, fightMsg } from '@mosnpm/tb';
-import { Message, OK, errorText, integer } from '../../FightShared/src/protocol.ts';
+import { FightMsgEnum, OK, errorText, integer } from '../../FightShared/src/protocol.ts';
 import type { BattleCatalog, BattleFinished, BattleHint, InputCommand, InputWindow, RenderRequest, RpcArguments, RpcResponses, WaitingUnit } from '../../FightShared/src/protocol.ts';
-import { help, lobbyHelp, parseCommand, parseFightCommand, isFightCommand } from './commands.ts';
+import { help, lobbyHelp, parseCommand, parseFightCommand, parseLoadPlayerCommand, isFightCommand } from './commands.ts';
+import { parseRecordCommand } from './record-command.ts';
 import { WestCountdown } from './countdown.ts';
 import { TerminalLines } from './terminal.ts';
 import { stateText } from './state.ts';
@@ -51,6 +52,8 @@ class MudClient {
   private finished?: BattleFinished;
   private disconnected?: string;
   private fid?: number;
+  private attackSide?: number;
+  private shownStateTurn = 0;
   private starting = false;
   private exiting = false;
   private leaving = false;
@@ -74,7 +77,7 @@ class MudClient {
     process.on('SIGINT', this.stop);
     try {
       await this.connect();
-      const catalog = await this.rpc(Message.Catalog);
+      const catalog = await this.rpc(FightMsgEnum.Catalog);
       if (this.options.list) { this.showCatalog(catalog); return 0; }
       this.loadGlobal(catalog);
       await this.runLobby(catalog);
@@ -103,17 +106,29 @@ class MudClient {
 
   // 分别接收战斗增量、输入窗口、单人提示和结束通知，只处理当前战斗。
   private bindMessages(): void {
-    this.io.onMessage(Message.Battle, (fid: number, msgs: fightMsg[]) => {
+    this.io.onMessage(FightMsgEnum.Battle, (fid: number, msgs: fightMsg[]) => {
       if (!this.accepts(fid)) return;
-      this.state.onMsg(msgs);
-      this.report.onMsg(msgs);
+      this.onBattleMessages(msgs);
     });
-    this.io.onMessage(Message.Waiting, (window: InputWindow) => this.onWaiting(window));
-    this.io.onMessage(Message.Hint, (hint: BattleHint) => {
+    this.io.onMessage(FightMsgEnum.Waiting, (window: InputWindow) => this.onWaiting(window));
+    this.io.onMessage(FightMsgEnum.Hint, (hint: BattleHint) => {
       if (this.accepts(hint.fid)) this.write(`#${hint.uid}：${hint.message}`);
     });
-    this.io.onMessage(Message.Finished, (result: BattleFinished) => this.onFinished(result));
-    this.io.onMessage(Message.Draw, (request: RenderRequest) => this.onDraw(request));
+    this.io.onMessage(FightMsgEnum.Finished, (result: BattleFinished) => this.onFinished(result));
+    this.io.onMessage(FightMsgEnum.Draw, (request: RenderRequest) => this.onDraw(request));
+  }
+
+  // 每回合的两条行动条到齐后保存战况快照，按描写顺序整块输出。
+  private onBattleMessages(msgs: fightMsg[]): void {
+    this.state.onMsg(msgs);
+    this.report.onMsg(msgs);
+    if (this.state.turn > 0 && this.state.turn !== this.shownStateTurn && msgs.some(msg => msg[0] === 'sortNext')) {
+      this.shownStateTurn = this.state.turn;
+      const text = this.formatState();
+      this.render = this.render.then(() => {
+        if (!this.rendering.signal.aborted) this.print(text);
+      });
+    }
   }
 
   // 确认消息到达前的描写队列全部播放完；独立处理，避免与输入RPC互相等待。
@@ -121,7 +136,7 @@ class MudClient {
     if (!this.accepts(request.fid)) return;
     void this.render.then(() => {
       if (this.accepts(request.fid) && !this.disconnected && !this.rendering.signal.aborted) {
-        this.io.sendMsg(Message.Rendered, request);
+        this.io.sendMsg(FightMsgEnum.Rendered, request);
       }
     });
   }
@@ -174,8 +189,27 @@ class MudClient {
       if (!command) continue;
       if (['help', '?', '帮助'].includes(command)) { this.print(lobbyHelp); continue; }
       if (['list', '列表'].includes(command)) { this.showCatalog(catalog); continue; }
+      try {
+        const attackSide = parseLoadPlayerCommand(command);
+        if (attackSide !== undefined) {
+          if (!catalog.sides.some(side => side.id === attackSide)) throw new Error('未知 side：' + attackSide);
+          this.attackSide = attackSide;
+          this.print('后续战斗默认攻方队伍：' + attackSide);
+          continue;
+        }
+        const request = parseRecordCommand(command);
+        if (request) {
+          if (request.command === 'rlist' || request.command === 'toplist') {
+            const files = await this.rpc(request.command === 'toplist' ? FightMsgEnum.TopList : FightMsgEnum.RecordList, request.fightId);
+            this.print(files.join('\n') || '暂无录像');
+          } else {
+            await this.playRecord(request.fightId, request.index!, request.command === 'toprecord');
+          }
+          continue;
+        }
+      } catch (error) { this.print(errorText(error)); continue; }
       if (!isFightCommand(command.split(/\s+/)[0])) {
-        this.print('未知大厅指令，请输入 fight 战斗ID（简写f），或输入help查看帮助');
+        this.print('未知大厅指令，请输入 fight[f] 战斗ID，或输入help查看帮助');
         continue;
       }
       try { await this.startBattle(line!); }
@@ -184,13 +218,37 @@ class MudClient {
     }
   }
 
+  // 拿到完整文件后先升级，再按原广播批次播放；回放无需输入或服务端绘制确认。
+  private async playRecord(fightId: number, index: number, top = false): Promise<void> {
+    const record = FightRecord.upgrade(await this.rpc(top ? FightMsgEnum.TopRecord : FightMsgEnum.Record, fightId, index));
+    const global = this.tables.fight_global[record.globalId];
+    if (!global) throw new Error('客户端缺少录像使用的fight_global：' + record.globalId);
+    this.resetBattle();
+    setFightGlobalData(global);
+    this.map = record.map;
+    this.print('播放录像 ' + (top ? 'top/' : '') + 'f' + fightId + '_' + index + '.json');
+    try {
+      for (const batch of record.messages) {
+        if (this.disconnected || this.exiting) break;
+        this.onBattleMessages(batch);
+        await this.render;
+      }
+      if (!this.disconnected) this.print('录像播放结束。');
+    } finally {
+      this.resetBattle();
+      // 下一场实时战斗仍使用当前服务端规则。
+      const catalog = this.disconnected ? undefined : await this.rpc(FightMsgEnum.Catalog);
+      if (catalog) this.loadGlobal(catalog);
+    }
+  }
+
   // 清空上一场状态后请求开战，starting期间允许初始化消息先于RPC结果到达。
   private async startBattle(line: string): Promise<void> {
-    const request = parseFightCommand(line);
+    const request = parseFightCommand(line, this.attackSide);
     this.resetBattle();
     this.starting = true;
     try {
-      const started = await this.rpc(Message.Start, { ...request, waitRender: true });
+      const started = await this.rpc(FightMsgEnum.Start, { ...request, waitRender: true });
       this.fid = started.fid;
       this.map = started.map ?? [3, 3];
       this.print(`战斗${started.fightId} #${started.fid} 队伍${started.aside} vs ${started.dside} seed=${started.seed} mode=${started.mode}`);
@@ -234,7 +292,6 @@ class MudClient {
   private async readBattleAction(window: InputWindow): Promise<BattleAction | undefined> {
     const unit = window.units[0];
     if (this.options.auto) return { uid: unit.uid, input: { cmd: FightCmdEnum.attack } };
-    this.showState();
     this.showSkills([unit]);
     const prompt = window.mode === 'yanyu' ? '即时指令 [单位UID s 技能ID 目标UID] > ' : `${unit.name} #${unit.uid} 指令 > `;
     const line = await this.terminal!.read(prompt);
@@ -275,9 +332,13 @@ class MudClient {
 
   // 战况整块输出，地图尺寸来自服务端，宽度和红蓝条颜色按当前终端适配。
   private showState(): void {
+    this.print(this.formatState());
+  }
+
+  private formatState(): string {
     const columns = 'columns' in this.output && typeof this.output.columns === 'number' ? this.output.columns : 132;
     const color = this.options.color ?? Boolean('isTTY' in this.output && this.output.isTTY);
-    this.print(stateText(this.state, { map: this.map, columns, color }));
+    return stateText(this.state, { map: this.map, columns, color });
   }
 
   // 烟雨先指定施放单位，其他模式使用当前单位；q复用该单位上次成功指令。
@@ -290,21 +351,21 @@ class MudClient {
       unit = selected;
       line = parts.join(' ');
     }
-    const input = line === 'q' ? this.lastInputs.get(unit.uid) : parseCommand(line);
+    const input = (line === 'prev') ? this.lastInputs.get(unit.uid) : parseCommand(line);
     if (!input) throw new Error('该单位没有可重复的指令');
     return { uid: unit.uid, input };
   }
 
   // 携带窗口和回合信息提交行动，只有服务端接受后才更新重复指令记录。
   private async submitAction(window: InputWindow, action: BattleAction): Promise<void> {
-    await this.rpc(Message.Input, { fid: window.fid, requestId: window.requestId, turn: window.turn, ...action });
+    await this.rpc(FightMsgEnum.Input, { fid: window.fid, requestId: window.requestId, turn: window.turn, ...action });
     this.lastInputs.set(action.uid, { ...action.input });
   }
 
   // 请求服务端取消本场，区分返回大厅和退出整个客户端两种意图。
   private async leaveBattle(exit: boolean): Promise<void> {
     if (exit) this.exiting = true;
-    await this.rpc(Message.Stop);
+    await this.rpc(FightMsgEnum.Stop);
     this.leaving = true;
     if (exit) this.print('已退出本场战斗。');
   }
@@ -321,6 +382,7 @@ class MudClient {
 
   // 清除本场窗口、结果、倒计时和重复指令，保留网络连接供下一场使用。
   private resetBattle(): void {
+    this.shownStateTurn = 0;
     this.countdown.stop();
     this.window = undefined;
     this.finished = undefined;

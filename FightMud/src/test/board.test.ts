@@ -82,8 +82,8 @@ test('资源条支持红蓝颜色、死亡标记和0/0，保持原始小数资�
   target.dead = true;
   Object.assign(target.point, { hp: 0, sp: 9.36, spMax: 100, jp: 0, jpMax: 0 });
   const text = stateText(client, { columns: 132, color: true });
-  assert.match(text, /\x1b\[31m\[\.+\]\x1b\[0m/);
-  assert.match(text, /\x1b\[34m\[#+\]\x1b\[0m/);
+  assert.match(text, /\x1b\[31m\[\.{10}\] *\x1b\[0m/);
+  assert.match(text, /\x1b\[34m\[#{10}\] *\x1b\[0m/);
   assert.match(text, /\[死亡\]#2/);
   assert.match(text, /SP 9\/100/);
   assert.match(text, /JP 0\/0/);

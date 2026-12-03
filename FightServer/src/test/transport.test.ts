@@ -7,7 +7,7 @@ import { FightServer } from '../server.ts';
 import { bindFightServer, bindFightClient } from '../network.ts';
 import type { BattleNotification, BattlePeer } from '../peer.ts';
 import type { InputWindow, RenderRequest } from '../../../FightShared/src/protocol.ts';
-import { Message, OK, FAILED } from '../../../FightShared/src/protocol.ts';
+import { FightMsgEnum, OK, FAILED } from '../../../FightShared/src/protocol.ts';
 import { globalIdFor } from './fixtures.ts';
 
 async function until(predicate: () => unknown) {
@@ -17,6 +17,23 @@ async function until(predicate: () => unknown) {
   }
   throw new Error('等待战斗接入事件超时');
 }
+
+// 开战成功记录实际会话和补齐后的参数；非法请求及重复开战不记录成功日志。
+test('FightServer启动战斗记录来源、配置、种子及会话编号', t => {
+  const logs: string[] = [];
+  const globalId = globalIdFor('pc');
+  const fights = new FightServer({ globalId, logger: { error: () => {}, log: line => logs.push(String(line)) } });
+  t.after(() => fights.close());
+  const peer: BattlePeer = { id: 'local:log', notify: () => {} };
+  assert.equal(fights.startBattle(peer, { fightId: 999999 })[0], FAILED);
+  assert.equal(logs.length, 0);
+  const started = fights.startBattle(peer, { fightId: 361, seed: 42 });
+  assert.ok(started[0] === OK);
+  assert.match(logs[0], /^\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\] 战斗启动 /);
+  assert.deepEqual(logs.map(line => line.replace(/^\[[^\]]+\] /, '')), [`战斗启动 fid=${started[1].fid} fight=361 aside=${started[1].aside} dside=${started[1].dside} seed=42 global=${globalId} mode=pc owner=local:log`]);
+  assert.equal(fights.startBattle(peer, { fightId: 361 })[0], FAILED);
+  assert.equal(logs.length, 1);
+});
 
 // 战斗管理器无需创建网络连接，本地调用也能开战、校验归属、输入和收尾。
 test('FightServer独立接收本地请求并通过事件回调输出', { timeout: 10000 }, async t => {
@@ -52,26 +69,26 @@ test('IOClient接入开战、输入和退出，上游断线不影响本地来源
   assert.ok(typeof address !== 'string');
   let window: InputWindow | undefined;
   let finished = false;
-  upstream.onMessage(Message.Waiting, (_socket, value: InputWindow) => { window = value; });
-  upstream.onMessage(Message.Finished, () => { finished = true; });
-  upstream.onMessage(Message.Draw, (socket, request: RenderRequest) => { socket.sendMsg(Message.Rendered, request); });
+  upstream.onMessage(FightMsgEnum.Waiting, (_socket, value: InputWindow) => { window = value; });
+  upstream.onMessage(FightMsgEnum.Finished, () => { finished = true; });
+  upstream.onMessage(FightMsgEnum.Draw, (socket, request: RenderRequest) => { socket.sendMsg(FightMsgEnum.Rendered, request); });
   assert.equal((await worker.connectServer(`ws://127.0.0.1:${address.port}`, dispose))[0], true);
   const socket = upstream.findById(worker.getSocketId());
   assert.ok(socket);
-  assert.equal((await socket.asendCallback(Message.Catalog))[0], OK);
-  assert.equal((await socket.asendCallback(Message.Start, { fightId: 361, waitRender: true }))[0], OK);
+  assert.equal((await socket.asendCallback(FightMsgEnum.Catalog))[0], OK);
+  assert.equal((await socket.asendCallback(FightMsgEnum.Start, { fightId: 361, waitRender: true }))[0], OK);
   await until(() => window?.units.length);
   const current = window!;
-  assert.equal((await socket.asendCallback(Message.Input, {
+  assert.equal((await socket.asendCallback(FightMsgEnum.Input, {
     fid: current.fid, requestId: current.requestId, turn: current.turn, uid: current.units[0].uid,
     input: { cmd: FightCmdEnum.defend },
   }))[0], OK);
-  assert.equal((await socket.asendCallback(Message.Stop))[0], OK);
+  assert.equal((await socket.asendCallback(FightMsgEnum.Stop))[0], OK);
   await until(() => finished);
   assert.equal(fights.sessions.size, 0);
 
   assert.equal(fights.startBattle({ id: 'local:1', notify: () => {} }, { fightId: 361 })[0], OK);
-  assert.equal((await socket.asendCallback(Message.Start, { fightId: 361 }))[0], OK);
+  assert.equal((await socket.asendCallback(FightMsgEnum.Start, { fightId: 361 }))[0], OK);
   assert.equal(fights.sessions.size, 2);
   upstream.kickoff(worker.getSocketId(), '模拟上游断线');
   await until(() => !fights.sessions.has('upstream:1'));
@@ -95,13 +112,13 @@ test('多个IOServer入口共用FightServer且保持来源隔离', { timeout: 10
     const client = new IOClient('gateway-test', createSliceLogger(), { checktimeout: true, checkIntervalMs: 10 });
     clients.push(client);
     assert.equal((await client.connectServer(`ws://127.0.0.1:${address.port}`))[0], true);
-    assert.equal((await client.asendCallback(Message.Start, { fightId: 361 }))[0], OK);
+    assert.equal((await client.asendCallback(FightMsgEnum.Start, { fightId: 361 }))[0], OK);
   }
   assert.equal(fights.sessions.size, 2);
   gateways[0].stopBattles();
   gateways[0].network.close();
   assert.equal(fights.sessions.size, 1);
-  assert.equal((await clients[1].asendCallback(Message.Catalog))[0], OK);
-  await clients[1].asendCallback(Message.Stop);
+  assert.equal((await clients[1].asendCallback(FightMsgEnum.Catalog))[0], OK);
+  await clients[1].asendCallback(FightMsgEnum.Stop);
   assert.equal(fights.sessions.size, 0);
 });

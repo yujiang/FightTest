@@ -17,3 +17,5 @@ vendor/
 *.tgz
 ~$*.xlsx
 /resource
+
+/record/

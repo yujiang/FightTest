@@ -10,7 +10,7 @@ import { getFight } from '@mosnpm/tb';
 import { FightServer } from '../server.ts';
 import { bindFightServer } from '../network.ts';
 import { startServerConsole } from '../console.ts';
-import { Message, OK } from '../../../FightShared/src/protocol.ts';
+import { FightMsgEnum, OK } from '../../../FightShared/src/protocol.ts';
 import { globalIdFor } from './fixtures.ts';
 
 async function until(predicate: () => boolean) {
@@ -40,7 +40,7 @@ test('服务端readline查询实时战斗，输入错误不影响战斗，EOF保
   assert.match(text, /当前战斗：0场/);
   assert.match(text, /连接数=0 战斗数=0/);
   assert.equal((await client.connectServer(`ws://127.0.0.1:${address.port}`))[0], true);
-  const [code, started] = await client.asendCallback(Message.Start, { fightId: 361, seed: 123 });
+  const [code, started] = await client.asendCallback(FightMsgEnum.Start, { fightId: 361, seed: 123 });
   assert.equal(code, OK);
   await until(() => [...server.sessions.values()].some(session => session.window?.units.length));
   const fight = getFight(started.fid);
@@ -62,16 +62,16 @@ test('服务端readline查询实时战斗，输入错误不影响战斗，EOF保
   assert.equal(fight.turn, turn);
   assert.equal(getFight(started.fid), fight);
 
-  await client.asendCallback(Message.Stop);
+  await client.asendCallback(FightMsgEnum.Stop);
   text = '';
   input.write('fights\n');
   assert.match(text, /当前战斗：0场/);
   input.end();
   await until(() => input.readableEnded);
   assert.equal(shutdowns, 0);
-  assert.equal((await client.asendCallback(Message.Catalog))[0], OK);
+  assert.equal((await client.asendCallback(FightMsgEnum.Catalog))[0], OK);
 
-  const [, next] = await client.asendCallback(Message.Start, { fightId: 361 });
+  const [, next] = await client.asendCallback(FightMsgEnum.Start, { fightId: 361 });
   const quitInput = new PassThrough();
   const quitRl = startServerConsole(server, shutdown, quitInput, output);
   t.after(() => { quitRl.close(); quitInput.destroy(); });

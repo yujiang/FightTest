@@ -16,11 +16,12 @@ interface BoardLayout {
   color: boolean;
 }
 
-// 用真实值计算条长；空资源和0/0不产生无效长度。
+// 资源条最多10格，窄终端按卡片宽度缩短；空资源和0/0不产生无效长度。
 function resourceBar(value: number | undefined, max: number | undefined, width: number, color?: 'red' | 'blue'): string {
   const ratio = value !== undefined && max !== undefined && max > 0 ? Math.max(0, Math.min(1, value / max)) : 0;
-  const filled = Math.floor(ratio * (width - 2));
-  const bar = '[' + '#'.repeat(filled) + '.'.repeat(width - 2 - filled) + ']';
+  const slots = Math.min(10, width - 2);
+  const filled = Math.floor(ratio * slots);
+  const bar = ('[' + '#'.repeat(filled) + '.'.repeat(slots - filled) + ']').padEnd(width);
   return color ? `\x1b[${color === 'red' ? 31 : 34}m${bar}\x1b[0m` : bar;
 }
 

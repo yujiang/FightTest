@@ -9,7 +9,7 @@ import { FightCmdEnum, setFightGlobalData } from '@mosnpm/tb';
 import { FightServer } from '../server.ts';
 import { bindFightServer } from '../network.ts';
 import { runMud } from '../../../FightMud/src/client.ts';
-import { Message, OK } from '../../../FightShared/src/protocol.ts';
+import { FightMsgEnum, OK } from '../../../FightShared/src/protocol.ts';
 import type { InputWindow } from '../../../FightShared/src/protocol.ts';
 
 async function host(t: TestContext) {
@@ -40,14 +40,14 @@ test('西游输入窗口下发真实剩余时间，提交部分指令不重置�
   const client = new IOClient('countdown-test', createSliceLogger(), { checktimeout: true, checkIntervalMs: 10 });
   t.after(() => client.destroy('测试结束'));
   const windows: InputWindow[] = [];
-  client.onMessage(Message.Waiting, (window: InputWindow) => { windows.push(window); });
+  client.onMessage(FightMsgEnum.Waiting, (window: InputWindow) => { windows.push(window); });
   assert.equal((await client.connectServer(url))[0], true);
-  assert.equal((await client.asendCallback(Message.Start, { fightId: 361 }))[0], OK);
+  assert.equal((await client.asendCallback(FightMsgEnum.Start, { fightId: 361 }))[0], OK);
   await until(() => windows.some(window => window.units.length >= 2));
   const first = windows.find(window => window.units.length >= 2)!;
   assert.ok(first.remainingMs !== undefined && first.remainingMs > 1000 && first.remainingMs <= 1300);
   await delay(250);
-  assert.equal((await client.asendCallback(Message.Input, {
+  assert.equal((await client.asendCallback(FightMsgEnum.Input, {
     fid: first.fid, requestId: first.requestId, turn: first.turn, uid: first.units[0].uid,
     input: { cmd: FightCmdEnum.defend },
   }))[0], OK);

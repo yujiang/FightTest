@@ -60,6 +60,12 @@ tb 的全局规则属于进程共享状态，因此同一服务实例固定一�
 | Start | `{fightId, aside?, dside?, seed?, waitRender?}` | 建队并启动战斗；返回运行fid；FightMud传waitRender=true |
 | Input | `{fid, requestId, turn, uid, input}` | 在当前窗口为所属单位输入 |
 | Stop | 无 | 退出本连接的战斗 |
+| RecordList | `fightId` | 列出该配置的录像文件，按数值序号排序 |
+| Record | `fightId, index` | 返回指定录像文件内容，找不到或版本不兼容时返回错误 |
+
+fight表的 `autoRecord: true` 开启自动录像，当前361、362已开启。三种循环保存全部bcMsg批次，仅在攻方正常获胜后写入 `./record/f361_1.json`、`f361_2.json` 等文件，目录相对启动工作目录。`new FightServer({ recordDir })` 可覆盖目录。重启从已有最大序号继续，文件独占创建以防覆盖。保存失败会记录服务端错误，仍完成战斗会话清理。
+
+JSON首字段为全局协议 `version`（当前1），随后保存fightId、fid、seed、globalId、map与messages；版本不写进bcMsg。修改广播协议时递增tb的 `FIGHT_RECORD_VERSION`，并在 `FightRecord.upgrade()` 增加旧版转换。首版尚无历史转换，未知版本直接拒绝。FightMud通过 `rlist 361` 查询，`record 361 1` 或 `r 361 1` 播放。FightRecord统一提供append/save及静态create/load/list/upgrade；本宿主只保存recordDir配置，并在结束时调用loop.record.save(recordDir)，不再单独维护RecordStore。
 
 服务端通知包括 Battle（tb原始增量消息）、Waiting（输入窗口、技能CD/费用、备用宠物）、Hint（校验提示）、Draw（请求确认描写已播完）、Finished（结束或取消）。启用waitRender后，宿主收到Draw中的 `{fid, renderId}`，播放完之前的消息再通过普通消息Rendered原样回报；战斗层的 `rendered(ownerId, request)` 核对来源和编号后释放等待。重复或过期确认无效，断线、停止或关闭服务会释放等待。输入只接收cmd/skill/target/summon，服务端核对连接归属、fid、窗口和回合，再交给tb校验。
 
@@ -101,3 +107,7 @@ await upstreamClient.connectServer('ws://127.0.0.1:9000', dispose);
 ```
 
 此绑定让IOClient接收上游的Catalog/Start/Input/Stop RPC，并把通知发回上游；一个绑定来源同一时刻拥有一场战斗。宿主需在断线或主动销毁连接时调用返回的 `dispose`。IOServer的普通断线由绑定函数自动清理；宿主主动关闭网络前调用 `stopNetworkBattles`，只回收该入口的战斗。`fights.close()` 才结束管理器内所有来源的战斗，程序退出时由入口分别关闭网络和战斗管理器。
+
+fight表支持可选 `Top: number`（非负安全整数，0或省略关闭），当前361=3、362=5。按前N次正常攻方获胜的完成顺序保存首通录像到 `recordDir/top/f361_1.json` 等文件，不按玩家去重。失败、平局、超时、逃跑、取消和异常不占名额；达到上限后停止保存，重启不重置计数。Top独立于autoRecord：只开Top时仍收集广播，但不写普通录像。类接口为 `record.saveTop(limit, recordDir?)`，返回文件名或undefined。新增RPC TopList(fightId)、TopRecord(fightId,index)，分别查询与读取top子目录。
+
+普通自动录像与首通录像均只保存攻方正常获胜的战斗；失败、平局、超时、逃跑、取消和异常结束均不自动保存，也不消耗文件序号。FightRecord.isWin()提供共用的录像获胜判断；save()仍是可显式调用的通用文件保存接口。

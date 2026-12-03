@@ -19,7 +19,9 @@ FightMud > fight 361
 
 `f` 是 `fight` 的简写，例如 `f 351` 等价于 `fight 351`，队伍和种子参数也完全一致。
 
-进入战斗后，轮到可控单位时显示战况、技能与输入提示：
+`loadplayer 123` 或简写 `lp 123` 将本次连接后续战斗的默认攻方队伍设为123（side表ID，可用list查询）。例如接着输入 `fight 361`，其攻方使用123；显式输入 `fight 361 354` 则仅本场使用354，之后仍默认123。再次执行lp可切换，未知队伍不会修改原设置，重启客户端后恢复使用fight表默认值。
+
+进入战斗后，每回合开始、行动条同步后自动显示一次战况；轮到可控单位时显示技能与输入提示，同回合内多次输入或输错指令不重复展示战况。自动战斗和录像回放也按回合显示，`show` 仍可随时查看：
 
 战况使用ASCII阵地图：上方居中显示回合，左右并排显示本回合和下回合行动条，中间左右分阵营。默认双方各3×3，服务端提供尺寸时按实际地图绘制；当前资源为5×5时不会把单位挤进九宫格。逻辑站位 `pos=y*nx+x` 中，y是前后排，显示时将前排放在中线两侧，右方横向队列反向以保持对位。空位保留位置编号；`>`标记当前行动者，死亡单位带`[死亡]`。HP条红色、MP条蓝色，`--no-color`下使用`#`和`.`表示比例。中文名称按终端列宽对齐，超长名称以`~`截断，Buff名称在阵地图下列出。输入 `show` 可随时重新查看。
 
@@ -79,3 +81,13 @@ pnpm start --url ws://127.0.0.1:8081 --data ./resource/assets/json
 TypeScript 源码统一位于 `src/`，入口为 `src/index.ts`，测试位于 `src/test/`，共享协议为 `../FightShared/src/protocol.ts`。`resource` 链接、`.env` 和项目配置仍位于项目根目录。
 
 阅读交互流程时，从 `client.ts` 的 `runMud` 进入 `MudClient.run`，依次查看 `connect`、`runLobby` 和 `runBattle`。战斗中由 `readBattleAction` 读取输入、`handleBattleQuery` 处理查询、`parseBattleAction` 解析行动、`submitAction` 提交服务端，结束后 `finishBattle` 返回大厅，退出时 `close` 统一清理。`terminal.ts` 负责readline及提示行，`state.ts` 负责战况文本，`countdown.ts` 负责倒计时。
+# 录像回放
+
+大厅输入 `rlist 361`，按序号列出服务端 `./record` 下的 `f361_1.json`、`f361_2.json` 等文件。
+输入 `record 361 1` 或简写 `r 361 1` 播放第一份录像；这里的361是fight表ID，1是文件序号。
+
+客户端获取文件后先调用 `FightRecord.upgrade()` 校验协议版本，再按原广播批次播放。文件首字段为 `version`，不改变战斗消息；当前版本为1，未知版本会报错。播放使用原地图和全局配置，保留逐行描写间隔，不需要输入战斗指令，结束后回到大厅。战斗内的 `r` 仍表示逃跑。
+
+首通录像：`toplist 351` 列出 `./record/top/f351_1.json`、`f351_2.json` 等文件，`toprecord 351 1` 播放对应首通录像。回放同样先调用FightRecord.upgrade。fight表Top决定最多保存多少次正常攻方获胜；当前361=3、362=5，名额按通关场次计算，不按玩家去重。
+
+普通自动录像与首通录像均只保存攻方正常获胜的战斗；失败、平局、超时、逃跑、取消和异常结束均不自动保存，也不消耗文件序号。FightRecord.isWin()提供共用的录像获胜判断；save()仍是可显式调用的通用文件保存接口。

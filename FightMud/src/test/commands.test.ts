@@ -1,7 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { FightCmdEnum as Cmd } from '@mosnpm/tb';
-import { parseCommand, parseFightCommand } from '../commands.ts';
+import { parseCommand, parseFightCommand, parseLoadPlayerCommand } from '../commands.ts';
+
+// loadplayer与lp接受一个非负安全整数，默认攻方只用于未显式指定队伍的战斗。
+test('loadplayer指令及默认攻方支持简写、零ID和显式覆盖', () => {
+  assert.equal(parseLoadPlayerCommand('loadplayer 123'), 123);
+  assert.equal(parseLoadPlayerCommand(' LP 0 '), 0);
+  assert.equal(parseLoadPlayerCommand('fight 361'), undefined);
+  for (const line of ['lp', 'loadplayer', 'lp 1 2', 'lp -1', 'lp 1.5', 'lp abc', 'lp 9007199254740992']) {
+    assert.throws(() => parseLoadPlayerCommand(line), line);
+  }
+  assert.equal(parseFightCommand('fight 361', 123).aside, 123);
+  assert.equal(parseFightCommand('f 362', 0).aside, 0);
+  assert.equal(parseFightCommand('fight 361 354 352 -12', 123).aside, 354);
+});
 
 test('大厅fight指令必须包含战斗ID，支持队伍和种子覆盖', () => {
   assert.deepEqual(parseFightCommand('fight 361'), { fightId: 361, aside: undefined, dside: undefined, seed: 0 });
